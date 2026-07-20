@@ -1,0 +1,113 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Globals
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(data) { return isSignedIn() && data.userId == request.auth.uid; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    
+    // Admin check - bootstrapped for current user/role
+    function isAdmin() { 
+      return isSignedIn() && (
+        ((request.auth.token.email == 'lovellmediadesign@gmail.com' ||
+          request.auth.token.email == 'secretary@grampianssoaring.club' ||
+          request.auth.token.email == 'brendonlovell25@gmail.com') && 
+         request.auth.token.email_verified == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    // 2. Schema Helpers
+    function isValidFlightRecord(data) {
+      return data.id is string && data.id.size() <= 128
+        && data.index is number
+        && data.date is string
+        && data.status in ['ready', 'waiting', 'towing', 'released', 'landed']
+        && data.userId == request.auth.uid
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidArchivedSheet(data) {
+      return data.id is string
+        && data.date is string
+        && data.flights is list
+        && data.userId == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    function isValidUser(data) {
+      return data.uid == request.auth.uid
+        && data.email == request.auth.token.email
+        && data.lastLogin == request.time;
+    }
+
+    function isNotRevoked() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return !exists(userPath) || !('isRevoked' in get(userPath).data) || get(userPath).data.isRevoked == false;
+    }
+
+    // 3. Collection Rules
+    match /users/{userId} {
+      allow get: if (isSignedIn() && userId == request.auth.uid) || isAdmin();
+      allow list: if isAdmin();
+      
+      allow create: if (isSignedIn() && userId == request.auth.uid
+        && isValidUser(request.resource.data))
+        || isAdmin();
+      
+      allow update: if (isSignedIn() && userId == request.auth.uid 
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && (!('isRevoked' in resource.data) || resource.data.isRevoked == false)
+        && (!('isRevoked' in request.resource.data) || request.resource.data.isRevoked == resource.data.isRevoked))
+        || isAdmin();
+    }
+
+    match /systemLogs/{logId} {
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid && isNotRevoked();
+      allow read: if isAdmin();
+    }
+
+    match /loginHistory/{historyId} {
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid && isNotRevoked();
+      allow read: if isAdmin();
+    }
+
+    match /activeFlights/{flightId} {
+      allow read: if isSignedIn();
+      
+      allow create: if isSignedIn() && (isNotRevoked() || isAdmin())
+        && isValidId(flightId)
+        && isValidFlightRecord(request.resource.data);
+        
+      allow update: if (isSignedIn() && isNotRevoked() && request.resource.data.userId == resource.data.userId)
+        || isAdmin();
+        
+      allow delete: if (isSignedIn() && isNotRevoked()) || isAdmin();
+    }
+
+    match /archivedSheets/{sheetId} {
+      allow read: if isSignedIn();
+      
+      allow create: if isSignedIn() && (isNotRevoked() || isAdmin())
+         && isValidId(sheetId)
+         && isValidArchivedSheet(request.resource.data);
+         
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+  }
+}

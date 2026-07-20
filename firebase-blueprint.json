@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "FlightRecord": {
+      "title": "Flight Record",
+      "description": "A single glider flight log entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "index": { "type": "number" },
+        "date": { "type": "string" },
+        "key": { "type": "string", "enum": ["", "Club", "Mutual", "AEF", "Other"] },
+        "payingPerson": { "type": "string" },
+        "secondPerson": { "type": "string" },
+        "tugReg": { "type": "string" },
+        "gliderReg": { "type": "string" },
+        "takeoffTime": { "type": ["number", "null"] },
+        "releaseTime": { "type": ["number", "null"] },
+        "landingTime": { "type": ["number", "null"] },
+        "tugDuration": { "type": "number" },
+        "gliderDuration": { "type": "number" },
+        "remarks": { "type": "string" },
+        "tugStatus": { "type": "string", "enum": ["ready", "towing", "landed"] },
+        "gliderStatus": { "type": "string", "enum": ["ready", "flying", "landed"] },
+        "status": { "type": "string", "enum": ["ready", "towing", "released", "landed"] },
+        "launchType": { "type": "string", "enum": ["tug", "winch"] },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "object" },
+        "updatedAt": { "type": "object" }
+      },
+      "required": ["id", "index", "date", "status", "userId", "createdAt"]
+    },
+    "ArchivedSheet": {
+      "title": "Archived Sheet",
+      "description": "A finalized daily flight sheet",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "flights": { "type": "array" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "object" }
+      },
+      "required": ["id", "date", "flights", "userId"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Platform user metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "lastLogin": { "type": "object" },
+        "emailVerified": { "type": "boolean" },
+        "isRevoked": { "type": "boolean" }
+      },
+      "required": ["uid", "email", "lastLogin"]
+    },
+    "SystemLog": {
+      "title": "System Log",
+      "description": "Audit trail of data changes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "object" },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "targetId": { "type": "string" }
+      },
+      "required": ["timestamp", "action", "userId"]
+    },
+    "LoginEvent": {
+      "title": "Login Event",
+      "description": "Historical record of user logins",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "timestamp": { "type": "object" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "displayName": { "type": "string" }
+      },
+      "required": ["timestamp", "userId", "userEmail"]
+    }
+  },
+  "firestore": {
+    "activeFlights": {
+      "schema": "FlightRecord",
+      "description": "Live flight entries"
+    },
+    "archivedSheets": {
+      "schema": "ArchivedSheet",
+      "description": "Historical flight sheets"
+    },
+    "users": {
+      "schema": "User",
+      "description": "User registration and login tracking"
+    },
+    "systemLogs": {
+      "schema": "SystemLog",
+      "description": "Audit trail"
+    },
+    "loginHistory": {
+      "schema": "LoginEvent",
+      "description": "Historical login records"
+    },
+    "settings": {
+      "schema": "object",
+      "description": "Global application configuration"
+    }
+  }
+}
