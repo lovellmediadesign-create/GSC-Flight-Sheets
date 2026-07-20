@@ -291,7 +291,7 @@ export default function App() {
       clearInterval(interval);
     };
   }, []);
-  const [pendingTime, setPendingTime] = useState<{ id: string, field: 'takeoffTime' | 'releaseTime' | 'landingTime', value: string } | null>(null);
+  const [pendingTime, setPendingTime] = useState<{ id: string, field: 'takeoffTime' | 'releaseTime' | 'landingTime', value: string, isArchive?: boolean } | null>(null);
 
   // Auth Listener
   useEffect(() => {
@@ -704,29 +704,43 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
 
   const confirmTimeChange = () => {
     if (!pendingTime) return;
-    const { id, field, value } = pendingTime;
-    const flight = flights.find(f => f.id === id);
-    if (!flight) return;
+    const { id, field, value, isArchive } = pendingTime;
 
-    const currentVal = field === 'takeoffTime' ? flight.takeoffTime : field === 'releaseTime' ? flight.releaseTime : flight.landingTime;
-    const newTs = parseTimeToTimestamp(value, currentVal);
-    
-    const updates: any = { [field]: newTs };
-    
-    // Recalculate durations
-    const takeoff = field === 'takeoffTime' ? newTs : flight.takeoffTime;
-    const release = field === 'releaseTime' ? newTs : flight.releaseTime;
-    const landing = field === 'landingTime' ? newTs : flight.landingTime;
-    
-    if (takeoff && release) {
-      updates.tugDuration = Math.max(0, release - takeoff);
+    if (isArchive) {
+      if (!editingArchiveData) return;
+      const flight = editingArchiveData.flights.find(f => f.id === id);
+      if (!flight) return;
+
+      const currentVal = field === 'takeoffTime' ? flight.takeoffTime : field === 'releaseTime' ? flight.releaseTime : flight.landingTime;
+      const baseDateTs = currentVal || (editingArchiveData.date ? new Date(editingArchiveData.date).getTime() : null);
+      const newTs = parseTimeToTimestamp(value, baseDateTs);
+
+      updateArchiveFlightField(id, field, newTs);
+      setPendingTime(null);
+    } else {
+      const flight = flights.find(f => f.id === id);
+      if (!flight) return;
+
+      const currentVal = field === 'takeoffTime' ? flight.takeoffTime : field === 'releaseTime' ? flight.releaseTime : flight.landingTime;
+      const newTs = parseTimeToTimestamp(value, currentVal);
+      
+      const updates: any = { [field]: newTs };
+      
+      // Recalculate durations
+      const takeoff = field === 'takeoffTime' ? newTs : flight.takeoffTime;
+      const release = field === 'releaseTime' ? newTs : flight.releaseTime;
+      const landing = field === 'landingTime' ? newTs : flight.landingTime;
+      
+      if (takeoff && release) {
+        updates.tugDuration = Math.max(0, release - takeoff);
+      }
+      if (takeoff && landing) {
+        updates.gliderDuration = Math.max(0, landing - takeoff);
+      }
+      
+      updateFlight(id, updates);
+      setPendingTime(null);
     }
-    if (takeoff && landing) {
-      updates.gliderDuration = Math.max(0, landing - takeoff);
-    }
-    
-    updateFlight(id, updates);
-    setPendingTime(null);
   };
 
   const startTug = (id: string) => {
@@ -1917,22 +1931,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                                     ) : (
                                       <div className="flex flex-col items-center gap-1">
                                         <div className="text-[10.5px] uppercase text-gray-550 font-black tracking-wider leading-none">TUG LANDED</div>
-                                        <div className="relative group/time">
-                                          <input 
-                                            type="time" 
-                                            value={pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' ? pendingTime.value : formatTime(flight.releaseTime)} 
-                                            onChange={(e) => handleTimeChange(flight.id, 'releaseTime', e.target.value)} 
-                                            className={`bg-transparent border-0 p-0 text-[10px] font-mono font-bold focus:ring-0 text-center ${pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' ? 'text-blue-600' : 'text-amber-500'}`} 
-                                          />
-                                          {pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' && (
-                                            <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-1">
-                                              <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">-</button>
-                                              <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">+</button>
-                                              <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-[8px] font-bold">OK</button>
-                                              <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-2 py-0.5 rounded text-[8px] font-bold">X</button>
-                                            </div>
-                                          )}
-                                        </div>
+                                        <button 
+                                          onClick={() => setPendingTime({ 
+                                            id: flight.id, 
+                                            field: 'releaseTime', 
+                                            value: formatTime(flight.releaseTime) || new Date().toTimeString().substring(0, 5) 
+                                          })}
+                                          className="px-2 py-0.5 rounded hover:bg-amber-100/50 text-[10px] font-mono font-bold text-amber-600 transition-colors cursor-pointer"
+                                          title="Click to edit release time"
+                                        >
+                                          {formatTime(flight.releaseTime) || '--:--'}
+                                        </button>
                                       </div>
                                     )}
                                   </>
@@ -1969,43 +1978,32 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                             />
                           </td>
                           <td className="px-2 py-3 border-r border-gray-100 text-center font-mono font-bold text-gray-600">
-                            <div className="relative group/time">
-                              <input 
-                                type="time" 
-                                value={pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' ? pendingTime.value : formatTime(flight.takeoffTime)} 
-                                onChange={(e) => handleTimeChange(flight.id, 'takeoffTime', e.target.value)} 
-                                className={`bg-transparent border-0 p-0 text-sm font-mono font-bold focus:ring-0 text-center w-full ${pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' ? 'text-blue-600' : 'text-gray-600'}`} 
-                                placeholder="--:--" 
-                              />
-                              {pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' && (
-                                <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-1">
-                                  <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">-</button>
-                                  <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">+</button>
-                                  <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-[8px] font-bold">OK</button>
-                                  <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-2 py-0.5 rounded text-[8px] font-bold">X</button>
-                                </div>
-                              )}
-                            </div>
+                            <button
+                              onClick={() => setPendingTime({ 
+                                id: flight.id, 
+                                field: 'takeoffTime', 
+                                value: formatTime(flight.takeoffTime) || new Date().toTimeString().substring(0, 5) 
+                              })}
+                              className="px-2 py-1 rounded hover:bg-gray-100 text-sm font-mono font-bold text-gray-600 transition-colors w-full text-center cursor-pointer"
+                              title="Click to edit takeoff time"
+                            >
+                              {formatTime(flight.takeoffTime) || '--:--'}
+                            </button>
                           </td>
                           <td className="px-3 py-3 border-r border-gray-100 text-center">
                             {flight.gliderStatus === 'landed' ? (
                               <div className="flex flex-col items-center gap-1">
-                                <div className="relative group/time">
-                                  <input 
-                                    type="time" 
-                                    value={pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' ? pendingTime.value : formatTime(flight.landingTime)} 
-                                    onChange={(e) => handleTimeChange(flight.id, 'landingTime', e.target.value)} 
-                                    className={`bg-transparent border-0 p-0 text-sm font-mono font-bold focus:ring-0 text-center w-full ${pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' ? 'text-blue-600' : 'text-gray-600'}`} 
-                                  />
-                                  {pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' && (
-                                    <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-1">
-                                      <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">-</button>
-                                      <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">+</button>
-                                      <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-2 py-0.5 rounded text-[8px] font-bold">OK</button>
-                                      <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-2 py-0.5 rounded text-[8px] font-bold">X</button>
-                                    </div>
-                                  )}
-                                </div>
+                                <button
+                                  onClick={() => setPendingTime({ 
+                                    id: flight.id, 
+                                    field: 'landingTime', 
+                                    value: formatTime(flight.landingTime) || new Date().toTimeString().substring(0, 5) 
+                                  })}
+                                  className="px-2 py-1 rounded hover:bg-blue-50 text-sm font-mono font-bold text-blue-600 transition-colors w-full text-center cursor-pointer"
+                                  title="Click to edit landing time"
+                                >
+                                  {formatTime(flight.landingTime) || '--:--'}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => undoGliderLand(flight.id)}
@@ -2211,22 +2209,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                                 ) : flight.tugStatus === 'towing' ? (
                                   <button onClick={() => stopTug(flight.id)} className="bg-red-600 hover:bg-red-700 text-white border border-red-700 px-5 py-2.5 rounded-xl text-xs font-black animate-pulse transition-all shadow-md uppercase tracking-widest leading-none">LAND</button>
                                 ) : (
-                                  <div className="relative">
-                                    <input 
-                                      type="time" 
-                                      value={pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' ? pendingTime.value : formatTime(flight.releaseTime)} 
-                                      onChange={(e) => handleTimeChange(flight.id, 'releaseTime', e.target.value)} 
-                                      className={`bg-transparent border-0 p-0 text-[10px] font-mono font-bold focus:ring-0 text-center w-11 ${pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' ? 'text-blue-600' : 'text-amber-500'}`} 
-                                    />
-                                    {pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' && (
-                                      <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-0.5">
-                                        <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500 text-[10px] font-bold leading-none">-</button>
-                                        <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500 text-[10px] font-bold leading-none">+</button>
-                                        <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-1.5 py-0.5 rounded text-[8px] font-bold leading-none">OK</button>
-                                        <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded text-[8px] font-bold leading-none">X</button>
-                                      </div>
-                                    )}
-                                  </div>
+                                  <button 
+                                    onClick={() => setPendingTime({ 
+                                      id: flight.id, 
+                                      field: 'releaseTime', 
+                                      value: formatTime(flight.releaseTime) || new Date().toTimeString().substring(0, 5) 
+                                    })}
+                                    className="px-2 py-0.5 rounded hover:bg-amber-100/50 text-[10px] font-mono font-bold text-amber-600 transition-colors cursor-pointer"
+                                    title="Click to edit release time"
+                                  >
+                                    {formatTime(flight.releaseTime) || '--:--'}
+                                  </button>
                                 )}
                               </>
                             ) : flight.launchType === 'winch' ? (
@@ -2273,21 +2266,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                           {/* Take Off */}
                           <div className="relative flex items-center justify-center gap-0.5">
                             <span className="text-[10.5px] text-gray-500 font-black uppercase leading-none tracking-wide">OFF:</span>
-                            <input 
-                              type="time" 
-                              value={pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' ? pendingTime.value : formatTime(flight.takeoffTime)} 
-                              onChange={(e) => handleTimeChange(flight.id, 'takeoffTime', e.target.value)} 
-                              className={`bg-transparent border-0 p-0 text-[11px] font-mono font-bold focus:ring-0 text-center w-11 ${pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' ? 'text-blue-600' : 'text-gray-600'}`} 
-                              placeholder="--:--" 
-                            />
-                            {pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' && (
-                              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-0.5">
-                                <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500 text-[10px] font-bold leading-none">-</button>
-                                <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500 text-[10px] font-bold leading-none">+</button>
-                                <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-1.5 py-0.5 rounded text-[8px] font-bold leading-none">OK</button>
-                                <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded text-[8px] font-bold leading-none">X</button>
-                              </div>
-                            )}
+                            <button 
+                              onClick={() => setPendingTime({ 
+                                id: flight.id, 
+                                field: 'takeoffTime', 
+                                value: formatTime(flight.takeoffTime) || new Date().toTimeString().substring(0, 5) 
+                              })}
+                              className="px-1.5 py-0.5 rounded hover:bg-gray-100 text-[11px] font-mono font-bold text-gray-600 transition-colors cursor-pointer"
+                              title="Click to edit takeoff time"
+                            >
+                              {formatTime(flight.takeoffTime) || '--:--'}
+                            </button>
                           </div>
 
                           {/* Landing */}
@@ -2296,20 +2285,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                               <>
                                 <div className="relative flex items-center justify-center gap-0.5">
                                   <span className="text-[10.5px] text-gray-500 font-black uppercase leading-none tracking-wide">LND:</span>
-                                  <input 
-                                    type="time" 
-                                    value={pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' ? pendingTime.value : formatTime(flight.landingTime)} 
-                                    onChange={(e) => handleTimeChange(flight.id, 'landingTime', e.target.value)} 
-                                    className={`bg-transparent border-0 p-0 text-[11px] font-mono font-bold focus:ring-0 text-center w-11 ${pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' ? 'text-blue-600' : 'text-gray-600'}`} 
-                                  />
-                                  {pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' && (
-                                    <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-0.5">
-                                      <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500 text-[10px] font-bold leading-none">-</button>
-                                      <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500 text-[10px] font-bold leading-none">+</button>
-                                      <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-1.5 py-0.5 rounded text-[8px] font-bold leading-none">OK</button>
-                                      <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded text-[8px] font-bold leading-none">X</button>
-                                    </div>
-                                  )}
+                                  <button 
+                                    onClick={() => setPendingTime({ 
+                                      id: flight.id, 
+                                      field: 'landingTime', 
+                                      value: formatTime(flight.landingTime) || new Date().toTimeString().substring(0, 5) 
+                                    })}
+                                    className="px-1.5 py-0.5 rounded hover:bg-blue-50 text-[11px] font-mono font-bold text-blue-600 transition-colors cursor-pointer"
+                                    title="Click to edit landing time"
+                                  >
+                                    {formatTime(flight.landingTime) || '--:--'}
+                                  </button>
                                 </div>
                                 <button
                                   type="button"
@@ -2541,22 +2527,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                                  ) : (
                                   <div className="flex flex-col items-center gap-1">
                                     <span className="text-[8px] text-amber-400 font-bold uppercase">LANDED @</span>
-                                    <div className="relative w-full">
-                                      <input 
-                                        type="time" 
-                                        value={pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' ? pendingTime.value : formatTime(flight.releaseTime)} 
-                                        onChange={(e) => handleTimeChange(flight.id, 'releaseTime', e.target.value)} 
-                                        className={`bg-white/50 rounded-lg px-2 py-1 text-xs font-mono font-bold w-full text-center border-0 ${pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' ? 'text-blue-600 ring-1 ring-blue-500' : 'text-amber-600'}`} 
-                                      />
-                                      {pendingTime?.id === flight.id && pendingTime?.field === 'releaseTime' && (
-                                        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-2">
-                                          <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">-</button>
-                                          <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">+</button>
-                                          <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-2 py-1 rounded text-[10px] font-bold">OK</button>
-                                          <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-2 py-1 rounded text-[10px] font-bold">X</button>
-                                        </div>
-                                      )}
-                                    </div>
+                                    <button 
+                                      onClick={() => setPendingTime({ 
+                                        id: flight.id, 
+                                        field: 'releaseTime', 
+                                        value: formatTime(flight.releaseTime) || new Date().toTimeString().substring(0, 5) 
+                                      })}
+                                      className="bg-white/50 rounded-lg px-2 py-1 text-xs font-mono font-bold w-full text-center hover:bg-white text-amber-600 transition-colors cursor-pointer"
+                                      title="Click to edit release time"
+                                    >
+                                      {formatTime(flight.releaseTime) || '--:--'}
+                                    </button>
                                   </div>
                                 )}
                               </div>
@@ -2602,22 +2583,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                             {flight.gliderStatus === 'landed' ? (
                               <div className="flex flex-col items-center gap-1.5">
                                 <span className="text-[8px] text-blue-400 font-bold uppercase">LANDED @</span>
-                                <div className="relative w-full">
-                                  <input 
-                                    type="time" 
-                                    value={pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' ? pendingTime.value : formatTime(flight.landingTime)} 
-                                    onChange={(e) => handleTimeChange(flight.id, 'landingTime', e.target.value)} 
-                                    className={`bg-white/50 rounded-lg px-2 py-1 text-xs font-mono font-bold w-full text-center border-0 ${pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' ? 'text-blue-600 ring-1 ring-blue-500' : 'text-blue-600'}`} 
-                                  />
-                                  {pendingTime?.id === flight.id && pendingTime?.field === 'landingTime' && (
-                                    <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-2">
-                                      <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">-</button>
-                                      <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">+</button>
-                                      <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-2 py-1 rounded text-[10px] font-bold">OK</button>
-                                      <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-2 py-1 rounded text-[10px] font-bold">X</button>
-                                    </div>
-                                  )}
-                                </div>
+                                <button 
+                                  onClick={() => setPendingTime({ 
+                                    id: flight.id, 
+                                    field: 'landingTime', 
+                                    value: formatTime(flight.landingTime) || new Date().toTimeString().substring(0, 5) 
+                                  })}
+                                  className="bg-white/50 rounded-lg px-2 py-1 text-xs font-mono font-bold w-full text-center hover:bg-white text-blue-650 transition-colors cursor-pointer"
+                                  title="Click to edit landing time"
+                                >
+                                  {formatTime(flight.landingTime) || '--:--'}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => undoGliderLand(flight.id)}
@@ -2637,22 +2613,17 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                       <div className="pt-2 grid grid-cols-2 gap-4">
                         <div className="space-y-1">
                           <label className="text-[10px] font-bold text-gray-400 uppercase">Take Off</label>
-                          <div className="relative">
-                            <input 
-                              type="time" 
-                              value={pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' ? pendingTime.value : formatTime(flight.takeoffTime)} 
-                              onChange={(e) => handleTimeChange(flight.id, 'takeoffTime', e.target.value)} 
-                              className={`w-full bg-gray-50 rounded-lg px-3 py-1.5 text-xs font-mono font-bold border-0 ${pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' ? 'text-blue-600 ring-1 ring-blue-500' : 'text-gray-600'}`} 
-                            />
-                            {pendingTime?.id === flight.id && pendingTime?.field === 'takeoffTime' && (
-                              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1 z-10 bg-white border border-gray-200 rounded-lg shadow-xl p-1 flex items-center gap-2">
-                                <button onClick={() => adjustPendingTime(-1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">-</button>
-                                <button onClick={() => adjustPendingTime(1)} className="p-1 hover:bg-gray-100 rounded text-gray-500">+</button>
-                                <button onClick={confirmTimeChange} className="bg-emerald-600 text-white px-2 py-1 rounded text-[10px] font-bold">OK</button>
-                                <button onClick={() => setPendingTime(null)} className="bg-gray-100 text-gray-500 px-2 py-1 rounded text-[10px] font-bold">X</button>
-                              </div>
-                            )}
-                          </div>
+                          <button 
+                            onClick={() => setPendingTime({ 
+                              id: flight.id, 
+                              field: 'takeoffTime', 
+                              value: formatTime(flight.takeoffTime) || new Date().toTimeString().substring(0, 5) 
+                            })}
+                            className="w-full bg-gray-55/40 text-left rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-gray-700 hover:bg-gray-100 transition-colors block cursor-pointer"
+                            title="Click to edit takeoff time"
+                          >
+                            {formatTime(flight.takeoffTime) || '--:--'}
+                          </button>
                         </div>
                         <div className="space-y-1">
                           <label className="text-[10px] font-bold text-gray-400 uppercase">Remarks</label>
@@ -2982,19 +2953,18 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                                   </td>
                                   <td className="px-4 py-4 text-center border-r border-gray-100">
                                     {isEditingArchive ? (
-                                      <input 
-                                        type="time" 
-                                        value={formatTime(f.takeoffTime)}
-                                        onChange={(e) => {
-                                          const parts = e.target.value.split(':');
-                                          const h = parts[0] || '0';
-                                          const m = parts[1] || '0';
-                                          const d = new Date(editingArchiveData?.date || '');
-                                          d.setHours(parseInt(h), parseInt(m), 0, 0);
-                                          updateArchiveFlightField(f.id, 'takeoffTime', d.getTime());
-                                        }}
-                                        className="bg-gray-50 border border-gray-200 rounded px-1 py-1 text-[11px] focus:ring-1 focus:ring-blue-500 outline-none"
-                                      />
+                                      <button 
+                                        onClick={() => setPendingTime({ 
+                                          id: f.id, 
+                                          field: 'takeoffTime', 
+                                          value: formatTime(f.takeoffTime) || new Date().toTimeString().substring(0, 5),
+                                          isArchive: true
+                                        })}
+                                        className="bg-gray-55/40 border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer w-full text-center block"
+                                        title="Click to edit takeoff time"
+                                      >
+                                        {formatTime(f.takeoffTime) || '--:--'}
+                                      </button>
                                     ) : (
                                       <span className="font-bold text-gray-600">{formatTime(f.takeoffTime)}</span>
                                     )}
@@ -3011,19 +2981,18 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                                           selectClassName="bg-amber-50 rounded text-[10px] text-amber-700 font-bold"
                                           onSaveCustomReg={(val) => saveCustomRegistration('tug', val)}
                                         />
-                                        <input 
-                                          type="time" 
-                                          value={formatTime(f.releaseTime)}
-                                          onChange={(e) => {
-                                            const parts = e.target.value.split(':');
-                                            const h = parts[0] || '0';
-                                            const m = parts[1] || '0';
-                                            const d = new Date(editingArchiveData?.date || '');
-                                            d.setHours(parseInt(h), parseInt(m), 0, 0);
-                                            updateArchiveFlightField(f.id, 'releaseTime', d.getTime());
-                                          }}
-                                          className="bg-amber-50 border border-amber-200 rounded px-1 py-0.5 text-[10px] outline-none"
-                                        />
+                                        <button 
+                                          onClick={() => setPendingTime({ 
+                                            id: f.id, 
+                                            field: 'releaseTime', 
+                                            value: formatTime(f.releaseTime) || new Date().toTimeString().substring(0, 5),
+                                            isArchive: true
+                                          })}
+                                          className="bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 text-[10px] font-mono font-bold text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer w-full text-center block"
+                                          title="Click to edit release time"
+                                        >
+                                          {formatTime(f.releaseTime) || '--:--'}
+                                        </button>
                                       </div>
                                     ) : (
                                       <div className="space-y-0.5">
@@ -3044,19 +3013,18 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
                                           selectClassName="bg-blue-50 rounded text-[10px] text-blue-600 font-bold"
                                           onSaveCustomReg={(val) => saveCustomRegistration('glider', val)}
                                         />
-                                        <input 
-                                          type="time" 
-                                          value={formatTime(f.landingTime)}
-                                          onChange={(e) => {
-                                            const parts = e.target.value.split(':');
-                                            const h = parts[0] || '0';
-                                            const m = parts[1] || '0';
-                                            const d = new Date(editingArchiveData?.date || '');
-                                            d.setHours(parseInt(h), parseInt(m), 0, 0);
-                                            updateArchiveFlightField(f.id, 'landingTime', d.getTime());
-                                          }}
-                                          className="bg-blue-50 border border-blue-200 rounded px-1 py-0.5 text-[10px] outline-none"
-                                        />
+                                        <button 
+                                          onClick={() => setPendingTime({ 
+                                            id: f.id, 
+                                            field: 'landingTime', 
+                                            value: formatTime(f.landingTime) || new Date().toTimeString().substring(0, 5),
+                                            isArchive: true
+                                          })}
+                                          className="bg-blue-50 border border-blue-200 rounded-lg px-2 py-1 text-[10px] font-mono font-bold text-blue-600 hover:bg-blue-100 transition-colors cursor-pointer w-full text-center block"
+                                          title="Click to edit landing time"
+                                        >
+                                          {formatTime(f.landingTime) || '--:--'}
+                                        </button>
                                       </div>
                                     ) : (
                                       <div className="space-y-0.5">
@@ -4097,6 +4065,167 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
             </motion.div>
           </div>
         )}
+      </AnimatePresence>
+
+      {/* Time Edit Popup Window Modal */}
+      <AnimatePresence>
+        {pendingTime && (() => {
+          const editingFlight = flights.find(f => f.id === pendingTime.id);
+          const fieldLabel = 
+            pendingTime.field === 'takeoffTime' ? 'Take Off Time' :
+            pendingTime.field === 'releaseTime' ? 'Release / Tug Land Time' :
+            pendingTime.field === 'landingTime' ? 'Glider Landing Time' : 'Time';
+            
+          return (
+            <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 10 }}
+                className="bg-white rounded-3xl shadow-2xl border border-gray-100 max-w-md w-full overflow-hidden p-6 space-y-6"
+              >
+                {/* Header */}
+                <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
+                  <div className="bg-[#4169E1]/10 p-2.5 rounded-2xl text-[#4169E1]">
+                    <Clock size={24} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-lg font-black text-gray-900 uppercase tracking-tight font-sans truncate">
+                      Edit {fieldLabel}
+                    </h3>
+                    <p className="text-xs text-gray-400 font-medium font-sans truncate">
+                      {editingFlight ? (
+                        <>
+                          Flight #{editingFlight.index || '?'} • Glider <span className="font-mono text-blue-600 font-bold">{editingFlight.gliderReg || '-'}</span> {editingFlight.pilotName ? `• ${editingFlight.pilotName}` : ''}
+                        </>
+                      ) : (
+                        'Adjust flight event timestamp'
+                      )}
+                    </p>
+                  </div>
+                  <button 
+                    onClick={() => setPendingTime(null)}
+                    className="p-1.5 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                {/* Input Field */}
+                <div className="flex flex-col items-center justify-center space-y-5">
+                  <div className="w-full relative">
+                    <input
+                      type="time"
+                      value={pendingTime.value}
+                      onChange={(e) => handleTimeChange(pendingTime.id, pendingTime.field, e.target.value)}
+                      className="text-3xl font-mono font-bold text-center border-2 border-blue-500 rounded-2xl px-4 py-3 bg-blue-50/20 text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 w-full"
+                    />
+                  </div>
+
+                  {/* Preset Adjustments */}
+                  <div className="w-full space-y-2">
+                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block text-center">
+                      Quick Adjustments (Minutes)
+                    </span>
+                    <div className="grid grid-cols-6 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => adjustPendingTime(-30)}
+                        className="bg-red-50 hover:bg-red-100 text-red-600 font-mono font-bold text-xs py-1.5 rounded-lg border border-red-200 transition-colors cursor-pointer"
+                        title="Minus 30 minutes"
+                      >
+                        -30
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustPendingTime(-10)}
+                        className="bg-red-50 hover:bg-red-100 text-red-600 font-mono font-bold text-xs py-1.5 rounded-lg border border-red-200 transition-colors cursor-pointer"
+                        title="Minus 10 minutes"
+                      >
+                        -10
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustPendingTime(-1)}
+                        className="bg-red-50 hover:bg-red-100 text-red-600 font-mono font-bold text-xs py-1.5 rounded-lg border border-red-200 transition-colors cursor-pointer"
+                        title="Minus 1 minute"
+                      >
+                        -1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustPendingTime(1)}
+                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-600 font-mono font-bold text-xs py-1.5 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
+                        title="Plus 1 minute"
+                      >
+                        +1
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustPendingTime(10)}
+                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-600 font-mono font-bold text-xs py-1.5 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
+                        title="Plus 10 minutes"
+                      >
+                        +10
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => adjustPendingTime(30)}
+                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-600 font-mono font-bold text-xs py-1.5 rounded-lg border border-emerald-200 transition-colors cursor-pointer"
+                        title="Plus 30 minutes"
+                      >
+                        +30
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Actions to Set to Now / Clear */}
+                  <div className="w-full grid grid-cols-2 gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nowStr = new Date().toTimeString().substring(0, 5);
+                        setPendingTime({ ...pendingTime, value: nowStr });
+                      }}
+                      className="bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Clock size={14} />
+                      Set to Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPendingTime({ ...pendingTime, value: "" });
+                      }}
+                      className="bg-gray-50 hover:bg-gray-100 text-gray-600 border border-gray-200 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 size={14} />
+                      Clear Time
+                    </button>
+                  </div>
+                </div>
+
+                {/* Footer Buttons */}
+                <div className="flex gap-3 border-t border-gray-100 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setPendingTime(null)}
+                    className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmTimeChange}
+                    className="flex-1 bg-[#4169E1] hover:bg-[#2B4492] text-white py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-colors shadow-lg shadow-blue-100 cursor-pointer"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
 
       <datalist id="pilots-datalist">
