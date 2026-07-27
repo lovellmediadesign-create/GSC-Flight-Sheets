@@ -101,8 +101,8 @@ service cloud.firestore {
          && isValidId(sheetId)
          && isValidArchivedSheet(request.resource.data);
          
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
+      allow update: if (isSignedIn() && (isNotRevoked() || isAdmin()));
+      allow delete: if (isSignedIn() && (isNotRevoked() || isAdmin()));
     }
 
     match /settings/{settingId} {

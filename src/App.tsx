@@ -164,22 +164,28 @@ const calculateFlightCost = (
   const landing = flight.landingTime || 0;
   const release = flight.releaseTime || 0;
 
-  let gliderDurationMs = flight.gliderDuration || 0;
-  if (takeoff && flight.gliderStatus !== 'landed') {
-    gliderDurationMs = Date.now() - takeoff;
-  } else if (landing > takeoff) {
+  let gliderDurationMs = 0;
+  if (landing && takeoff && landing > takeoff) {
     gliderDurationMs = landing - takeoff;
+  } else if (flight.gliderDuration && (flight.gliderStatus === 'landed' || landing > 0)) {
+    gliderDurationMs = flight.gliderDuration;
+  } else if (takeoff && flight.gliderStatus === 'flying') {
+    gliderDurationMs = Math.max(0, Date.now() - takeoff);
+  } else if (flight.gliderDuration) {
+    gliderDurationMs = flight.gliderDuration;
   }
 
-  let tugDurationMs = flight.tugDuration || 0;
+  let tugDurationMs = 0;
   if (flight.launchType === 'tug') {
-    if (flight.tugStatus === 'towing' && takeoff) {
-      tugDurationMs = Date.now() - takeoff;
-    } else if (release > takeoff) {
+    if (release && takeoff && release > takeoff) {
       tugDurationMs = release - takeoff;
+    } else if (flight.tugDuration && (flight.tugStatus === 'landed' || release > 0)) {
+      tugDurationMs = flight.tugDuration;
+    } else if (takeoff && flight.tugStatus === 'towing') {
+      tugDurationMs = Math.max(0, Date.now() - takeoff);
+    } else if (flight.tugDuration) {
+      tugDurationMs = flight.tugDuration;
     }
-  } else {
-    tugDurationMs = 0;
   }
 
   const gliderMin = gliderDurationMs / 60000;
@@ -688,7 +694,7 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
   };
 
   const handleTimeChange = (id: string, field: 'takeoffTime' | 'releaseTime' | 'landingTime', timeStr: string) => {
-    setPendingTime({ id, field, value: timeStr });
+    setPendingTime(prev => prev ? { ...prev, id, field, value: timeStr } : { id, field, value: timeStr });
   };
 
   const adjustPendingTime = (minutes: number) => {
@@ -712,7 +718,7 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
       if (!flight) return;
 
       const currentVal = field === 'takeoffTime' ? flight.takeoffTime : field === 'releaseTime' ? flight.releaseTime : flight.landingTime;
-      const baseDateTs = currentVal || (editingArchiveData.date ? new Date(editingArchiveData.date).getTime() : null);
+      const baseDateTs = currentVal || flight.takeoffTime || flight.landingTime || flight.releaseTime || (editingArchiveData.date ? new Date(editingArchiveData.date + 'T00:00:00').getTime() : null);
       const newTs = parseTimeToTimestamp(value, baseDateTs);
 
       updateArchiveFlightField(id, field, newTs);
@@ -915,7 +921,12 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
     if (password === ADMIN_PASSWORD) {
       if (user) {
         try {
-          await setDoc(doc(db, 'users', user.uid), { role: 'admin' }, { merge: true });
+          await setDoc(doc(db, 'users', user.uid), {
+            uid: user.uid,
+            email: user.email || '',
+            role: 'admin',
+            lastLogin: serverTimestamp()
+          }, { merge: true });
         } catch (err) {
           console.error("Error setting admin role: ", err);
         }
@@ -931,26 +942,38 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
     if (!editingArchiveData) return;
     
     try {
-      // Recalculate all durations just in case
+      // Recalculate all flight durations
       const updatedFlights = editingArchiveData.flights.map(f => {
-        const duration = (f.landingTime && f.takeoffTime && f.landingTime > f.takeoffTime) 
+        const gliderDuration = (f.landingTime && f.takeoffTime && f.landingTime > f.takeoffTime) 
           ? f.landingTime - f.takeoffTime 
-          : f.gliderDuration;
-        return { ...f, gliderDuration: duration };
+          : (f.gliderDuration || 0);
+        const tugDuration = (f.releaseTime && f.takeoffTime && f.releaseTime > f.takeoffTime)
+          ? f.releaseTime - f.takeoffTime
+          : (f.tugDuration || 0);
+        return { ...f, gliderDuration, tugDuration };
       });
 
-      await setDoc(doc(db, 'archivedSheets', editingArchiveData.id), {
+      // Strip out any undefined properties so Firestore setDoc won't throw
+      const sheetToSave = {
         ...editingArchiveData,
-        flights: updatedFlights,
-        updatedAt: serverTimestamp()
-      }, { merge: true });
+        flights: updatedFlights
+      };
+
+      const cleanedSheet = JSON.parse(JSON.stringify(sheetToSave, (key, value) => {
+        return value === undefined ? null : value;
+      }));
+
+      cleanedSheet.updatedAt = serverTimestamp();
+
+      await setDoc(doc(db, 'archivedSheets', editingArchiveData.id), cleanedSheet, { merge: true });
       
       logAction('ARCHIVE_EDITED', `Admin edited historical record for sheet on ${editingArchiveData.date}`, editingArchiveData.id);
       setSelectedSheet({ ...editingArchiveData, flights: updatedFlights });
       setIsEditingArchive(false);
       setEditingArchiveData(null);
       alert("Changes saved successfully.");
-    } catch (error) {
+    } catch (error: any) {
+      console.error("Error saving archived sheet:", error);
       handleFirestoreError(error, OperationType.UPDATE, `archivedSheets/${editingArchiveData.id}`);
     }
   };
@@ -966,12 +989,18 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
           if (field === 'takeoffTime' || field === 'landingTime') {
             updated.gliderDuration = (updated.landingTime && updated.takeoffTime && updated.landingTime > updated.takeoffTime) 
               ? updated.landingTime - updated.takeoffTime 
-              : updated.gliderDuration;
+              : 0;
+            if (updated.landingTime) {
+              updated.gliderStatus = 'landed';
+            }
           }
           if (field === 'takeoffTime' || field === 'releaseTime') {
             updated.tugDuration = (updated.releaseTime && updated.takeoffTime && updated.releaseTime > updated.takeoffTime)
               ? updated.releaseTime - updated.takeoffTime
-              : updated.tugDuration;
+              : 0;
+            if (updated.releaseTime) {
+              updated.tugStatus = 'landed';
+            }
           }
           return updated;
         }
@@ -4070,7 +4099,9 @@ const ADMIN_PASSWORD = 'GSCGSCGSC';
       {/* Time Edit Popup Window Modal */}
       <AnimatePresence>
         {pendingTime && (() => {
-          const editingFlight = flights.find(f => f.id === pendingTime.id);
+          const editingFlight = pendingTime.isArchive 
+            ? editingArchiveData?.flights.find(f => f.id === pendingTime.id)
+            : flights.find(f => f.id === pendingTime.id);
           const fieldLabel = 
             pendingTime.field === 'takeoffTime' ? 'Take Off Time' :
             pendingTime.field === 'releaseTime' ? 'Release / Tug Land Time' :
